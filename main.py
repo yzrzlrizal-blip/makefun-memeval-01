@@ -276,22 +276,23 @@ def answer_case(case):
             name_terms += tokens(canonical.replace("_", " ")) * 3
         for alias in attrs.get("aliases") or []:
             name_terms += tokens(alias.replace("_", " ")) * 3
-        single, _all, raw_names = name_tokens(attrs)
-        docs.append((event, content_terms, name_terms, single, raw_names))
+        single, all_names, raw_names = name_tokens(attrs)
+        docs.append((event, content_terms, name_terms, single, all_names, raw_names))
 
     count = len(docs)
     doc_freq = Counter()
-    for _, content_terms, name_terms, _, _ in docs:
+    for _, content_terms, name_terms, _, _, _ in docs:
         for term in set(content_terms + name_terms):
             doc_freq[term] += 1
     avg_len = sum(
-        len(c) + len(n) for _, c, n, _, _ in docs
+        len(c) + len(n) for _, c, n, _, _, _ in docs
     ) / max(1, count)
     query_freq = Counter(query_terms)
 
     scored = []
     fuzzy_name_events = set()
-    for event, content_terms, name_terms, single, raw_names in docs:
+    exact_name_any = False
+    for event, content_terms, name_terms, single, all_names, raw_names in docs:
         term_freq = Counter(content_terms + name_terms)
         doc_len = len(content_terms) + len(name_terms)
         score = 0.0
@@ -314,6 +315,8 @@ def answer_case(case):
                 matched += 1
                 if term in single:
                     score += ALIAS_BONUS * times
+                if term in all_names:
+                    exact_name_any = True
                 continue
             raw = raw_for_stem.get(term, term)
             best = None
@@ -373,10 +376,13 @@ def answer_case(case):
     # Rescue: a single event uniquely matching a name by prefix or typo,
     # with a respectable score, is evidence even under the threshold
     # (e.g. "Mongoose schema" -> the raw-driver event via alias "Mongo").
+    # It must not fire when some event already matches a name exactly:
+    # then the exact match is the evidence, and the fuzzy one is noise.
     if (
         scored[0][0] >= RESCUE_THRESHOLD
         and len(fuzzy_name_events) == 1
         and scored[0][2] in fuzzy_name_events
+        and not exact_name_any
     ):
         return [event_id for _, _, event_id in scored[:top_k]]
     return []
